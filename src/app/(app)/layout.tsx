@@ -1,9 +1,11 @@
 import { Suspense, type ReactNode } from "react";
 import { redirect } from "next/navigation";
+import { connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { AppShell } from "@/components/app-shell";
 
 async function AuthenticatedShell({ children }: { children: ReactNode }) {
+  await connection();
   const supabase = await createClient();
   const {
     data: { user },
