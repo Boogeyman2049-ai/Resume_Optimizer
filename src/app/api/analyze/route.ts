@@ -2,7 +2,13 @@ import { NextResponse } from "next/server";
 import { GoogleGenAI, Type } from "@google/genai";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { extractJdRubric, scoreResumeAgainstRubric } from "@/lib/scoring";
+import {
+  extractJdRubric,
+  generateJsonWithRetry,
+  isRateLimitError,
+  safeParseJson,
+  scoreResumeAgainstRubric,
+} from "@/lib/scoring";
 
 const DAILY_LIMIT = 20;
 
@@ -17,26 +23,25 @@ const requestSchema = z.object({
     .max(25000),
 });
 
-const feedbackOutputSchema = z.object({
-  rewrite_suggestions: z
-    .array(
-      z.object({
-        original: z.string(),
-        improved: z.string(),
-        reason: z.string(),
-      })
-    )
-    .min(1)
-    .max(6),
-  summary_feedback: z.string(),
-});
+interface RewriteItem {
+  original: string;
+  improved: string;
+  reason: string;
+}
 
 export async function POST(request: Request) {
+  let step = "init";
   try {
+    step = "auth";
     const supabase = await createClient();
     const {
       data: { user },
+      error: authError,
     } = await supabase.auth.getUser();
+
+    if (authError) {
+      console.error("[/api/analyze] Auth error:", authError);
+    }
 
     if (!user) {
       return NextResponse.json(
@@ -45,6 +50,7 @@ export async function POST(request: Request) {
       );
     }
 
+    step = "validate_body";
     const body: unknown = await request.json();
     const parsedRequest = requestSchema.safeParse(body);
     if (!parsedRequest.success) {
@@ -58,7 +64,7 @@ export async function POST(request: Request) {
     const { resumeId, jobTitle, companyName, jobDescription } =
       parsedRequest.data;
 
-    // Enforce per-user 24-hour rate limit
+    step = "rate_limit_check";
     const sinceIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     const { count: recentCount, error: countError } = await supabase
       .from("analyses")
@@ -67,8 +73,9 @@ export async function POST(request: Request) {
       .gte("created_at", sinceIso);
 
     if (countError) {
+      console.error("[/api/analyze] Rate limit query error:", countError);
       return NextResponse.json(
-        { error: "Could not verify usage limit. Please try again." },
+        { error: `Could not verify usage limit: ${countError.message}` },
         { status: 500 }
       );
     }
@@ -82,7 +89,7 @@ export async function POST(request: Request) {
       );
     }
 
-    // Verify resume belongs to the authenticated user
+    step = "resume_lookup";
     const { data: resume, error: resumeError } = await supabase
       .from("resumes")
       .select("id, file_name, extracted_text")
@@ -90,15 +97,24 @@ export async function POST(request: Request) {
       .eq("user_id", user.id)
       .maybeSingle();
 
-    if (resumeError || !resume) {
+    if (resumeError) {
+      console.error("[/api/analyze] Resume lookup error:", resumeError);
       return NextResponse.json(
-        { error: "Selected resume was not found." },
+        { error: `Failed to load selected resume: ${resumeError.message}` },
+        { status: 500 }
+      );
+    }
+
+    if (!resume) {
+      return NextResponse.json(
+        { error: "Selected resume was not found. Please re-upload or select another resume." },
         { status: 404 }
       );
     }
 
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
+      console.error("[/api/analyze] Missing GEMINI_API_KEY env var");
       return NextResponse.json(
         { error: "GEMINI_API_KEY is not configured on the server." },
         { status: 500 }
@@ -108,9 +124,11 @@ export async function POST(request: Request) {
     const ai = new GoogleGenAI({ apiKey });
 
     // 1. Extract canonical locked JD rubric (temperature: 0)
+    step = "gemini_extract_rubric";
     const rubric = await extractJdRubric(ai, jobTitle, jobDescription);
 
     // 2. Score deterministically using weighted formula
+    step = "gemini_score_rubric";
     const scoreResult = await scoreResumeAgainstRubric(
       ai,
       resume.extracted_text,
@@ -119,6 +137,7 @@ export async function POST(request: Request) {
     );
 
     // 3. Generate honest bullet rewrites & summary feedback (temperature: 0)
+    step = "gemini_feedback";
     const feedbackPrompt = `You are an honest, practical ATS specialist and career coach.
 Based on the deterministic rubric comparison below, provide:
 - 3 to 5 impactful bullet-point rewrite suggestions grounded strictly in the candidate's real resume.
@@ -142,7 +161,7 @@ CANDIDATE RESUME:
 ${resume.extracted_text}
 """`;
 
-    const response = await ai.models.generateContent({
+    const rawFeedbackText = await generateJsonWithRetry(ai, {
       model: "gemini-3.6-flash",
       contents: feedbackPrompt,
       config: {
@@ -170,22 +189,39 @@ ${resume.extracted_text}
       },
     });
 
-    const rawText = response.text;
-    if (!rawText) {
-      return NextResponse.json(
-        { error: "AI returned an empty response. Please try again." },
-        { status: 502 }
-      );
-    }
+    step = "parse_feedback";
+    const parsedFeedback = safeParseJson<{
+      rewrite_suggestions?: unknown;
+      summary_feedback?: unknown;
+    }>(rawFeedbackText);
 
-    const validated = feedbackOutputSchema.safeParse(JSON.parse(rawText));
-    if (!validated.success) {
-      return NextResponse.json(
-        { error: "AI response did not match the expected format." },
-        { status: 502 }
-      );
-    }
+    const safeRewrites: RewriteItem[] = Array.isArray(
+      parsedFeedback.rewrite_suggestions
+    )
+      ? parsedFeedback.rewrite_suggestions
+          .filter(
+            (item): item is RewriteItem =>
+              typeof item === "object" &&
+              item !== null &&
+              typeof (item as RewriteItem).original === "string" &&
+              typeof (item as RewriteItem).improved === "string" &&
+              typeof (item as RewriteItem).reason === "string"
+          )
+          .slice(0, 6)
+      : [];
 
+    const safeSummary =
+      typeof parsedFeedback.summary_feedback === "string" &&
+      parsedFeedback.summary_feedback.trim().length > 0
+        ? parsedFeedback.summary_feedback.trim()
+        : `Your resume scored ${scoreResult.score}% against the requirements for ${jobTitle}.`;
+
+    const clampedScore = Math.max(
+      0,
+      Math.min(100, Math.round(scoreResult.score))
+    );
+
+    step = "supabase_insert";
     const { data: savedAnalysis, error: insertError } = await supabase
       .from("analyses")
       .insert({
@@ -194,11 +230,11 @@ ${resume.extracted_text}
         job_title: jobTitle,
         company_name: companyName || null,
         job_description: jobDescription,
-        match_score: scoreResult.score,
-        matched_skills: scoreResult.matched_skills,
-        missing_skills: scoreResult.missing_skills,
-        rewrite_suggestions: validated.data.rewrite_suggestions,
-        summary_feedback: validated.data.summary_feedback,
+        match_score: clampedScore,
+        missing_skills: scoreResult.missing_skills ?? [],
+        matched_skills: scoreResult.matched_skills ?? [],
+        rewrite_suggestions: safeRewrites,
+        summary_feedback: safeSummary,
       })
       .select(
         "id, resume_id, job_title, company_name, match_score, matched_skills, missing_skills, rewrite_suggestions, summary_feedback, created_at"
@@ -206,8 +242,11 @@ ${resume.extracted_text}
       .single();
 
     if (insertError || !savedAnalysis) {
+      console.error("[/api/analyze] Supabase insert error:", insertError);
       return NextResponse.json(
-        { error: `Failed to save analysis: ${insertError?.message}` },
+        {
+          error: `Failed to save analysis: ${insertError?.message || "Unknown database error."}`,
+        },
         { status: 500 }
       );
     }
@@ -217,9 +256,22 @@ ${resume.extracted_text}
       { status: 201 }
     );
   } catch (err) {
-    console.error("Analyze API error:", err);
+    console.error(`[/api/analyze] Error at step "${step}":`, err);
+
+    if (isRateLimitError(err)) {
+      return NextResponse.json(
+        {
+          error:
+            "Gemini API rate limit or quota reached. Please wait a few seconds and try again.",
+        },
+        { status: 429 }
+      );
+    }
+
+    const detail =
+      err instanceof Error ? err.message : "Unexpected server error.";
     return NextResponse.json(
-      { error: "An unexpected error occurred while analyzing your resume." },
+      { error: `Analysis failed during ${step}: ${detail}` },
       { status: 500 }
     );
   }

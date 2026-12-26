@@ -76,13 +76,18 @@ export function AnalyzeWorkspace({ initialResumes }: AnalyzeWorkspaceProps) {
         }),
       });
 
-      const payload = (await response.json()) as {
-        id?: string;
-        error?: string;
-      };
+      let payload: { id?: string; error?: string } = {};
+      try {
+        payload = (await response.json()) as { id?: string; error?: string };
+      } catch {
+        payload = {};
+      }
 
       if (!response.ok || !payload.id) {
-        setError(payload.error || "Analysis failed. Please try again.");
+        setError(
+          payload.error ||
+            `Analysis failed (HTTP ${response.status}). Please try again.`
+        );
         setIsAnalyzing(false);
         return;
       }

@@ -17,6 +17,63 @@ export interface RubricScoreResult {
   unmet_requirements: string[];
 }
 
+export function safeParseJson<T>(raw: string | undefined | null): T {
+  if (!raw || typeof raw !== "string") {
+    throw new Error("Gemini returned an empty response.");
+  }
+
+  // Strip leading/trailing markdown code fences (```json ... ``` or ``` ... ```)
+  let cleaned = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+
+  // Extract outermost JSON object if extra prose surrounds it
+  const firstBrace = cleaned.indexOf("{");
+  const lastBrace = cleaned.lastIndexOf("}");
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    cleaned = cleaned.slice(firstBrace, lastBrace + 1);
+  }
+
+  return JSON.parse(cleaned) as T;
+}
+
+export function isRateLimitError(err: unknown): boolean {
+  const msg =
+    err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  return (
+    msg.includes("429") ||
+    msg.includes("quota") ||
+    msg.includes("rate limit") ||
+    msg.includes("resource_exhausted")
+  );
+}
+
+export async function generateJsonWithRetry(
+  ai: GoogleGenAI,
+  params: Parameters<GoogleGenAI["models"]["generateContent"]>[0]
+): Promise<string> {
+  try {
+    const res = await ai.models.generateContent(params);
+    if (!res.text) {
+      throw new Error("Gemini returned an empty text response.");
+    }
+    return res.text;
+  } catch (err) {
+    if (isRateLimitError(err)) {
+      // Wait briefly and retry once on transient rate limit
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      const retryRes = await ai.models.generateContent(params);
+      if (!retryRes.text) {
+        throw new Error("Gemini returned an empty text response on retry.");
+      }
+      return retryRes.text;
+    }
+    throw err;
+  }
+}
+
 export async function extractJdRubric(
   ai: GoogleGenAI,
   jobTitle: string,
@@ -32,7 +89,7 @@ JOB DESCRIPTION:
 ${jobDescription}
 """`;
 
-  const response = await ai.models.generateContent({
+  const rawText = await generateJsonWithRetry(ai, {
     model: "gemini-3.6-flash",
     contents: prompt,
     config: {
@@ -68,7 +125,7 @@ ${jobDescription}
     },
   });
 
-  const parsed = JSON.parse(response.text || "{}") as Partial<JdRubric>;
+  const parsed = safeParseJson<Partial<JdRubric>>(rawText);
   return {
     must_have_skills: Array.isArray(parsed.must_have_skills)
       ? parsed.must_have_skills
@@ -97,7 +154,6 @@ export async function scoreResumeAgainstRubric(
 ): Promise<RubricScoreResult> {
   const lowerResume = resumeText.toLowerCase();
 
-  // Combine must-have + role keywords for deterministic string matching
   const allSkills = Array.from(
     new Set([
       ...rubric.must_have_skills,
@@ -119,7 +175,6 @@ export async function scoreResumeAgainstRubric(
     }
   }
 
-  // Must-have skill coverage (70% of keyword bucket) + other keywords (30% of keyword bucket)
   const mustHaveMatched = rubric.must_have_skills.filter((s) =>
     lowerResume.includes(normalizeToken(s))
   ).length;
@@ -135,11 +190,10 @@ export async function scoreResumeAgainstRubric(
     (mustHaveRatio * 0.7 + totalRatio * 0.3) * 100
   );
 
-  // Deterministic LLM sub-check (temperature: 0) for alignment (30%) and ATS clarity/impact (20%)
   const evalPrompt = `Evaluate this resume STRICTLY against the locked rubric below.
 Return integer scores 0-100:
 - alignment_score: how well the candidate's real experience, projects, and summary align with the core responsibilities for "${jobTitle}".
-- clarity_score: ATS formatting cleanliness, strong action verbs, readability, and clear structure (penalize vague filler or walls of text; do NOT penalize [add metric] placeholders heavily since honesty is rewarded).
+- clarity_score: ATS formatting cleanliness, strong action verbs, readability, and clear structure (do NOT penalize [add metric] placeholders heavily since honesty is rewarded).
 - unmet_requirements: concise list of rubric items the resume genuinely does not demonstrate yet.
 
 LOCKED RUBRIC:
@@ -151,7 +205,7 @@ RESUME TEXT:
 ${resumeText}
 """`;
 
-  const response = await ai.models.generateContent({
+  const rawText = await generateJsonWithRetry(ai, {
     model: "gemini-3.6-flash",
     contents: evalPrompt,
     config: {
@@ -172,11 +226,11 @@ ${resumeText}
     },
   });
 
-  const sub = JSON.parse(response.text || "{}") as {
+  const sub = safeParseJson<{
     alignment_score?: number;
     clarity_score?: number;
     unmet_requirements?: string[];
-  };
+  }>(rawText);
 
   const alignmentScore = Math.max(
     0,
@@ -187,7 +241,6 @@ ${resumeText}
     Math.min(100, Math.round(sub.clarity_score ?? 75))
   );
 
-  // Weighted reproducible formula: 50% keywords + 30% alignment + 20% clarity/ATS
   const finalScore = Math.max(
     0,
     Math.min(
