@@ -37,7 +37,7 @@ export async function POST(request: Request) {
 
     if (!(file instanceof File)) {
       return NextResponse.json(
-        { error: "Please attach a PDF or DOCX file." },
+        { error: "Please attach a PDF, DOCX, or TXT file." },
         { status: 400 }
       );
     }
@@ -48,10 +48,14 @@ export async function POST(request: Request) {
       ext === ".docx" ||
       file.type ===
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    const isTxt = ext === ".txt" || file.type === "text/plain";
 
-    if (!isPdf && !isDocx) {
+    if (!isPdf && !isDocx && !isTxt) {
       return NextResponse.json(
-        { error: "Unsupported file type. Only .pdf and .docx files are allowed." },
+        {
+          error:
+            "Unsupported file type. Only .pdf, .docx, and .txt files are allowed.",
+        },
         { status: 400 }
       );
     }
@@ -72,15 +76,17 @@ export async function POST(request: Request) {
         const pdf = await getDocumentProxy(new Uint8Array(arrayBuffer));
         const { text } = await extractText(pdf, { mergePages: true });
         extractedText = typeof text === "string" ? text : "";
-      } else {
+      } else if (isDocx) {
         const result = await mammoth.extractRawText({ buffer });
         extractedText = result.value ?? "";
+      } else {
+        extractedText = buffer.toString("utf-8");
       }
     } catch {
       return NextResponse.json(
         {
           error:
-            "We couldn't read text from this file. Make sure it's a valid, unencrypted PDF or DOCX document.",
+            "We couldn't read text from this file. Make sure it's a valid, unencrypted PDF, DOCX, or TXT document.",
         },
         { status: 400 }
       );
@@ -91,7 +97,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error:
-            "Not enough readable text was found in this file. Scanned or image-only PDFs aren't supported—please upload a text-based PDF or DOCX resume.",
+            "Not enough readable text was found in this file. Scanned or image-only PDFs aren't supported—please upload a text-based PDF, DOCX, or TXT resume.",
         },
         { status: 400 }
       );
@@ -99,13 +105,16 @@ export async function POST(request: Request) {
 
     const sanitizedName = sanitizeFileName(file.name || "resume.pdf");
     const filePath = `${user.id}/${Date.now()}-${sanitizedName}`;
+    const contentType = isPdf
+      ? "application/pdf"
+      : isDocx
+        ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        : "text/plain; charset=utf-8";
 
     const { error: uploadError } = await supabase.storage
       .from("resumes")
       .upload(filePath, buffer, {
-        contentType: isPdf
-          ? "application/pdf"
-          : "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        contentType,
         upsert: false,
       });
 
@@ -125,11 +134,12 @@ export async function POST(request: Request) {
         file_size_bytes: file.size,
         extracted_text: cleanedText,
       })
-      .select("id, file_name, file_path, file_size_bytes, extracted_text, created_at")
+      .select(
+        "id, file_name, file_path, file_size_bytes, extracted_text, created_at"
+      )
       .single();
 
     if (insertError) {
-      // Clean up the uploaded file if DB insert fails
       await supabase.storage.from("resumes").remove([filePath]);
       return NextResponse.json(
         { error: `Failed to save resume record: ${insertError.message}` },

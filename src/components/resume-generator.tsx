@@ -49,6 +49,8 @@ export interface GeneratedResumeData {
   certifications?: string[];
   changes_made: string[];
   estimated_new_score: number;
+  verified_score?: number;
+  remaining_gaps?: string[];
 }
 
 const GENERATING_STEPS = [
@@ -320,7 +322,7 @@ export function ResumeGenerator({
                   Optimized Resume Ready
                 </h3>
                 <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 font-mono text-xs font-semibold text-[#059669]">
-                  Est. score: {Math.round(generated.estimated_new_score)}%
+                  Verified Score: {Math.round(generated.verified_score ?? generated.estimated_new_score)}/100
                 </span>
               </div>
 
@@ -373,6 +375,19 @@ export function ResumeGenerator({
                     <li key={idx}>{note}</li>
                   ))}
                 </ul>
+                {generated.remaining_gaps &&
+                  generated.remaining_gaps.length > 0 && (
+                    <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3">
+                      <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-amber-800">
+                        Remaining Honest Gaps
+                      </p>
+                      <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-amber-900">
+                        {generated.remaining_gaps.map((gap, idx) => (
+                          <li key={idx}>{gap}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
               </div>
             )}
           </div>

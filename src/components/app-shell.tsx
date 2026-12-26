@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   LogOut,
   Sparkles,
+  Wand2,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
@@ -21,6 +22,7 @@ interface AppShellProps {
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/analyze", label: "New Scan", icon: Sparkles },
+  { href: "/build", label: "Build from Scratch", icon: Wand2 },
   { href: "/history", label: "History", icon: History },
 ];
 
@@ -125,7 +127,7 @@ export function AppShell({ children, userEmail, userName }: AppShellProps) {
         {/* Mobile bottom nav */}
         <nav
           aria-label="Mobile navigation"
-          className="fixed bottom-0 left-0 right-0 z-40 grid grid-cols-3 border-t border-[#E7E5E4] bg-[#FFFFFF]/95 backdrop-blur-md md:hidden"
+          className="fixed bottom-0 left-0 right-0 z-40 grid grid-cols-4 border-t border-[#E7E5E4] bg-[#FFFFFF]/95 backdrop-blur-md md:hidden"
         >
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;

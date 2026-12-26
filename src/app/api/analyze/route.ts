@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { GoogleGenAI, Type } from "@google/genai";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { extractJdRubric, scoreResumeAgainstRubric } from "@/lib/scoring";
 
 const DAILY_LIMIT = 20;
 
@@ -16,10 +17,7 @@ const requestSchema = z.object({
     .max(25000),
 });
 
-const analysisOutputSchema = z.object({
-  match_score: z.number().min(0).max(100),
-  matched_skills: z.array(z.string()),
-  missing_skills: z.array(z.string()),
+const feedbackOutputSchema = z.object({
   rewrite_suggestions: z
     .array(
       z.object({
@@ -109,18 +107,30 @@ export async function POST(request: Request) {
 
     const ai = new GoogleGenAI({ apiKey });
 
-    const prompt = `You are an honest, practical ATS specialist and career coach.
-Compare the candidate's resume text against the target job description.
+    // 1. Extract canonical locked JD rubric (temperature: 0)
+    const rubric = await extractJdRubric(ai, jobTitle, jobDescription);
+
+    // 2. Score deterministically using weighted formula
+    const scoreResult = await scoreResumeAgainstRubric(
+      ai,
+      resume.extracted_text,
+      jobTitle,
+      rubric
+    );
+
+    // 3. Generate honest bullet rewrites & summary feedback (temperature: 0)
+    const feedbackPrompt = `You are an honest, practical ATS specialist and career coach.
+Based on the deterministic rubric comparison below, provide:
+- 3 to 5 impactful bullet-point rewrite suggestions grounded strictly in the candidate's real resume.
+- A concise 2 to 3 sentence summary_feedback explaining the match score (${scoreResult.score}%).
 
 CRITICAL RULES:
-- NEVER invent, fabricate, or assume experience, tools, frameworks, certifications, or numerical metrics that are NOT explicitly mentioned in the candidate's resume.
-- When rewriting bullet points, improve clarity, action verbs, structure, and keyword alignment using ONLY facts supported by the resume. If a metric is missing, do not make one up.
-- Provide 3 to 5 impactful bullet-point rewrite suggestions.
-- Keep matched_skills and missing_skills concise (single skills, tools, or short phrases).
-- Score match_score honestly from 0 to 100 based on actual skill, tool, and experience alignment.
-- Write summary_feedback as a concise 2 to 3 sentence overall assessment.
+- NEVER invent experience, tools, certifications, or numerical metrics not mentioned in the resume.
+- Use "[add metric]" placeholders if a number is missing.
 
 TARGET ROLE: ${jobTitle}${companyName ? ` at ${companyName}` : ""}
+MATCHED SKILLS: ${scoreResult.matched_skills.join(", ") || "None"}
+MISSING SKILLS: ${scoreResult.missing_skills.join(", ") || "None"}
 
 JOB DESCRIPTION:
 """
@@ -134,21 +144,13 @@ ${resume.extracted_text}
 
     const response = await ai.models.generateContent({
       model: "gemini-3.6-flash",
-      contents: prompt,
+      contents: feedbackPrompt,
       config: {
+        temperature: 0,
         responseMimeType: "application/json",
         responseSchema: {
           type: Type.OBJECT,
           properties: {
-            match_score: { type: Type.INTEGER },
-            matched_skills: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            missing_skills: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
             rewrite_suggestions: {
               type: Type.ARRAY,
               items: {
@@ -163,13 +165,7 @@ ${resume.extracted_text}
             },
             summary_feedback: { type: Type.STRING },
           },
-          required: [
-            "match_score",
-            "matched_skills",
-            "missing_skills",
-            "rewrite_suggestions",
-            "summary_feedback",
-          ],
+          required: ["rewrite_suggestions", "summary_feedback"],
         },
       },
     });
@@ -182,28 +178,13 @@ ${resume.extracted_text}
       );
     }
 
-    let parsedJson: unknown;
-    try {
-      parsedJson = JSON.parse(rawText);
-    } catch {
-      return NextResponse.json(
-        { error: "Failed to parse AI response. Please try again." },
-        { status: 502 }
-      );
-    }
-
-    const validated = analysisOutputSchema.safeParse(parsedJson);
+    const validated = feedbackOutputSchema.safeParse(JSON.parse(rawText));
     if (!validated.success) {
       return NextResponse.json(
         { error: "AI response did not match the expected format." },
         { status: 502 }
       );
     }
-
-    const normalizedScore = Math.max(
-      0,
-      Math.min(100, Math.round(validated.data.match_score))
-    );
 
     const { data: savedAnalysis, error: insertError } = await supabase
       .from("analyses")
@@ -213,9 +194,9 @@ ${resume.extracted_text}
         job_title: jobTitle,
         company_name: companyName || null,
         job_description: jobDescription,
-        match_score: normalizedScore,
-        matched_skills: validated.data.matched_skills,
-        missing_skills: validated.data.missing_skills,
+        match_score: scoreResult.score,
+        matched_skills: scoreResult.matched_skills,
+        missing_skills: scoreResult.missing_skills,
         rewrite_suggestions: validated.data.rewrite_suggestions,
         summary_feedback: validated.data.summary_feedback,
       })
