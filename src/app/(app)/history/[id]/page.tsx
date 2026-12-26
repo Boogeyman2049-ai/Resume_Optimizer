@@ -4,6 +4,7 @@ import { ArrowLeft, CheckCircle2, XCircle } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { MatchScoreGauge } from "@/components/match-score-gauge";
 import { AnalysisActions } from "@/components/analysis-actions";
+import { ResumeGenerator } from "@/components/resume-generator";
 import {
   RewriteCards,
   type RewriteSuggestionItem,
@@ -72,7 +73,7 @@ export default async function AnalysisDetailPage({
       </div>
 
       {/* Match Score Gauge & Summary Feedback card */}
-      <div className="rounded-2xl border border-[#E7E5E4] bg-[#FFFFFF] p-6">
+      <div className="print:hidden rounded-2xl border border-[#E7E5E4] bg-[#FFFFFF] p-6">
         <div className="flex flex-col items-center gap-6 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0 flex-1 text-center sm:text-left">
             <p className="font-mono text-xs font-semibold uppercase tracking-wider text-[#059669]">
@@ -97,8 +98,14 @@ export default async function AnalysisDetailPage({
         </div>
       </div>
 
+      {/* Automatic Resume Generator */}
+      <ResumeGenerator
+        analysisId={analysis.id}
+        matchScore={analysis.match_score}
+      />
+
       {/* Skills breakdown */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div className="print:hidden grid grid-cols-1 gap-4 md:grid-cols-2">
         <div className="break-inside-avoid rounded-2xl border border-[#E7E5E4] bg-[#FFFFFF] p-5">
           <div className="flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 text-[#059669]" />
@@ -149,7 +156,7 @@ export default async function AnalysisDetailPage({
       </div>
 
       {/* Before / After Rewrite Suggestions */}
-      <div className="space-y-4">
+      <div className="print:hidden space-y-4">
         <h2 className="text-lg font-semibold text-[#1C1917]">
           Before &amp; After Rewrite Suggestions
         </h2>

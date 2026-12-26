@@ -144,7 +144,7 @@ export default function LoginPage() {
             <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#059669] text-white">
               <FileCheck2 className="h-5 w-5" strokeWidth={2.2} />
             </span>
-            <span className="text-lg font-bold tracking-tight">ResumePulse</span>
+            <span className="text-lg font-bold tracking-tight">Resume Optimizer</span>
           </div>
 
           <h1 className="mt-6 text-2xl font-bold tracking-tight text-[#1C1917]">

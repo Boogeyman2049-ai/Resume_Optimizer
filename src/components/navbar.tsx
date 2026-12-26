@@ -15,7 +15,7 @@ export function Navbar() {
             <FileCheck2 className="h-4 w-4" strokeWidth={2.2} />
           </span>
           <span className="text-base font-bold tracking-tight sm:text-lg">
-            ResumePulse
+            Resume Optimizer
           </span>
         </Link>
 

@@ -16,7 +16,7 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "ResumePulse — AI Resume Optimizer & Job Match Assistant",
+  title: "Resume Optimizer — AI Resume Optimizer & Job Match Assistant",
   description:
     "Tailor your resume to any job description, uncover missing skills, and rewrite weak bullet points with AI.",
 };

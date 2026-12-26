@@ -68,12 +68,12 @@ export default function HomePage() {
       <footer className="border-t border-[#E7E5E4] bg-[#FAFAF9] py-8">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 text-xs text-[#57534E] sm:flex-row sm:px-6 lg:px-8">
           <p className="font-medium text-[#1C1917]">
-            ResumePulse{" "}
+            Resume Optimizer{" "}
             <span className="font-normal text-[#57534E]">
               — Resume Optimisation &amp; Job Application Matching Assistant
             </span>
           </p>
-          <p>&copy; 2026 ResumePulse. All rights reserved.</p>
+          <p>&copy; 2026 Resume Optimizer. All rights reserved.</p>
         </div>
       </footer>
     </div>
