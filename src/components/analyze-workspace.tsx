@@ -9,8 +9,8 @@ import {
 } from "@/components/resume-uploader";
 
 const LOADING_STEPS = [
-  "Comparing skills against the job description...",
-  "Identifying missing keywords & gaps...",
+  "Building a standard role benchmark...",
+  "Comparing skills against role requirements...",
   "Drafting truthful bullet-point rewrites...",
   "Calculating your match score...",
 ];
@@ -26,7 +26,6 @@ export function AnalyzeWorkspace({ initialResumes }: AnalyzeWorkspaceProps) {
   );
   const [jobTitle, setJobTitle] = useState("");
   const [companyName, setCompanyName] = useState("");
-  const [jobDescription, setJobDescription] = useState("");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [loadingStepIndex, setLoadingStepIndex] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -55,11 +54,7 @@ export function AnalyzeWorkspace({ initialResumes }: AnalyzeWorkspaceProps) {
       return;
     }
     if (jobTitle.trim().length < 2) {
-      setError("Please enter the target job title.");
-      return;
-    }
-    if (jobDescription.trim().length < 30) {
-      setError("Please paste the job description (at least 30 characters).");
+      setError("Please enter the target job role.");
       return;
     }
 
@@ -72,7 +67,6 @@ export function AnalyzeWorkspace({ initialResumes }: AnalyzeWorkspaceProps) {
           resumeId: selectedResumeId,
           jobTitle: jobTitle.trim(),
           companyName: companyName.trim() || null,
-          jobDescription: jobDescription.trim(),
         }),
       });
 
@@ -126,7 +120,7 @@ export function AnalyzeWorkspace({ initialResumes }: AnalyzeWorkspaceProps) {
             2
           </span>
           <h2 className="text-base font-semibold text-[#1C1917]">
-            Target Job Description
+            Target Role &amp; Company
           </h2>
         </div>
 
@@ -137,14 +131,14 @@ export function AnalyzeWorkspace({ initialResumes }: AnalyzeWorkspaceProps) {
                 htmlFor="job-title"
                 className="block text-sm font-medium text-[#1C1917]"
               >
-                Job Title <span className="text-red-600">*</span>
+                Job Role <span className="text-red-600">*</span>
               </label>
               <input
                 id="job-title"
                 type="text"
                 value={jobTitle}
                 onChange={(e) => setJobTitle(e.target.value)}
-                placeholder="e.g. Frontend Software Engineer"
+                placeholder="e.g. Full Stack Developer"
                 disabled={isAnalyzing}
                 className="mt-1.5 w-full rounded-xl border border-[#E7E5E4] bg-[#FFFFFF] px-3.5 py-2.5 text-sm text-[#1C1917] placeholder:text-[#57534E]/60 focus:border-[#059669] focus:outline-none focus:ring-2 focus:ring-[#059669]/20 disabled:opacity-60"
                 required
@@ -166,31 +160,17 @@ export function AnalyzeWorkspace({ initialResumes }: AnalyzeWorkspaceProps) {
                 type="text"
                 value={companyName}
                 onChange={(e) => setCompanyName(e.target.value)}
-                placeholder="e.g. Vercel"
+                placeholder="e.g. Nvidia"
                 disabled={isAnalyzing}
                 className="mt-1.5 w-full rounded-xl border border-[#E7E5E4] bg-[#FFFFFF] px-3.5 py-2.5 text-sm text-[#1C1917] placeholder:text-[#57534E]/60 focus:border-[#059669] focus:outline-none focus:ring-2 focus:ring-[#059669]/20 disabled:opacity-60"
               />
             </div>
           </div>
 
-          <div>
-            <label
-              htmlFor="job-description"
-              className="block text-sm font-medium text-[#1C1917]"
-            >
-              Job Description <span className="text-red-600">*</span>
-            </label>
-            <textarea
-              id="job-description"
-              rows={8}
-              value={jobDescription}
-              onChange={(e) => setJobDescription(e.target.value)}
-              placeholder="Paste the full job description here (responsibilities, required skills, qualifications)..."
-              disabled={isAnalyzing}
-              className="mt-1.5 w-full resize-y rounded-xl border border-[#E7E5E4] bg-[#FFFFFF] px-3.5 py-2.5 text-sm leading-relaxed text-[#1C1917] placeholder:text-[#57534E]/60 focus:border-[#059669] focus:outline-none focus:ring-2 focus:ring-[#059669]/20 disabled:opacity-60"
-              required
-            />
-          </div>
+          <p className="text-xs text-[#57534E]">
+            We&apos;ll automatically build a standard role benchmark and
+            requirements rubric for this role.
+          </p>
 
           {error && (
             <div

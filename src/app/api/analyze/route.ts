@@ -3,24 +3,19 @@ import { GoogleGenAI, Type } from "@google/genai";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import {
-  extractJdRubric,
   generateJsonWithRetry,
   isRateLimitError,
   safeParseJson,
   scoreResumeAgainstRubric,
+  type JdRubric,
 } from "@/lib/scoring";
 
 const DAILY_LIMIT = 20;
 
 const requestSchema = z.object({
   resumeId: z.string().uuid("Invalid resume selection."),
-  jobTitle: z.string().trim().min(2, "Job title is required.").max(160),
+  jobTitle: z.string().trim().min(2, "Job role is required.").max(160),
   companyName: z.string().trim().max(160).optional().nullable(),
-  jobDescription: z
-    .string()
-    .trim()
-    .min(30, "Please paste a fuller job description (at least 30 characters).")
-    .max(25000),
 });
 
 interface RewriteItem {
@@ -61,8 +56,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const { resumeId, jobTitle, companyName, jobDescription } =
-      parsedRequest.data;
+    const { resumeId, jobTitle, companyName } = parsedRequest.data;
 
     step = "rate_limit_check";
     const sinceIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
@@ -107,7 +101,10 @@ export async function POST(request: Request) {
 
     if (!resume) {
       return NextResponse.json(
-        { error: "Selected resume was not found. Please re-upload or select another resume." },
+        {
+          error:
+            "Selected resume was not found. Please re-upload or select another resume.",
+        },
         { status: 404 }
       );
     }
@@ -123,9 +120,81 @@ export async function POST(request: Request) {
 
     const ai = new GoogleGenAI({ apiKey });
 
-    // 1. Extract canonical locked JD rubric (temperature: 0)
-    step = "gemini_extract_rubric";
-    const rubric = await extractJdRubric(ai, jobTitle, jobDescription);
+    // 1. Auto-generate standard role benchmark & locked requirements rubric
+    step = "gemini_generate_benchmark";
+    const benchmarkPrompt = `Create a realistic, industry-standard job description benchmark and requirements rubric for the role below.
+${companyName ? `Factor in the typical domain, engineering/business style, and standards of "${companyName}".` : ""}
+
+Keep skills/keywords concise (1-4 words). Keep the job_description readable and structured (2-3 short paragraphs covering overview, core responsibilities, and key qualifications).
+
+JOB ROLE: ${jobTitle}${companyName ? `\nCOMPANY: ${companyName}` : ""}`;
+
+    const rawBenchmark = await generateJsonWithRetry(ai, {
+      model: "gemini-3.6-flash",
+      contents: benchmarkPrompt,
+      config: {
+        temperature: 0,
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            job_description: { type: Type.STRING },
+            must_have_skills: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+            nice_to_have_skills: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+            core_responsibilities: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+            role_keywords: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+          },
+          required: [
+            "job_description",
+            "must_have_skills",
+            "nice_to_have_skills",
+            "core_responsibilities",
+            "role_keywords",
+          ],
+        },
+      },
+    });
+
+    const parsedBenchmark = safeParseJson<{
+      job_description?: string;
+      must_have_skills?: string[];
+      nice_to_have_skills?: string[];
+      core_responsibilities?: string[];
+      role_keywords?: string[];
+    }>(rawBenchmark);
+
+    const rubric: JdRubric = {
+      must_have_skills: Array.isArray(parsedBenchmark.must_have_skills)
+        ? parsedBenchmark.must_have_skills
+        : [],
+      nice_to_have_skills: Array.isArray(parsedBenchmark.nice_to_have_skills)
+        ? parsedBenchmark.nice_to_have_skills
+        : [],
+      core_responsibilities: Array.isArray(parsedBenchmark.core_responsibilities)
+        ? parsedBenchmark.core_responsibilities
+        : [],
+      role_keywords: Array.isArray(parsedBenchmark.role_keywords)
+        ? parsedBenchmark.role_keywords
+        : [],
+    };
+
+    const generatedJd =
+      typeof parsedBenchmark.job_description === "string" &&
+      parsedBenchmark.job_description.trim().length > 0
+        ? parsedBenchmark.job_description.trim()
+        : `Standard role benchmark for ${jobTitle}${companyName ? ` at ${companyName}` : ""}.\n\nKey skills: ${rubric.must_have_skills.join(", ")}.`;
 
     // 2. Score deterministically using weighted formula
     step = "gemini_score_rubric";
@@ -151,9 +220,9 @@ TARGET ROLE: ${jobTitle}${companyName ? ` at ${companyName}` : ""}
 MATCHED SKILLS: ${scoreResult.matched_skills.join(", ") || "None"}
 MISSING SKILLS: ${scoreResult.missing_skills.join(", ") || "None"}
 
-JOB DESCRIPTION:
+ROLE BENCHMARK:
 """
-${jobDescription}
+${generatedJd}
 """
 
 CANDIDATE RESUME:
@@ -214,7 +283,7 @@ ${resume.extracted_text}
       typeof parsedFeedback.summary_feedback === "string" &&
       parsedFeedback.summary_feedback.trim().length > 0
         ? parsedFeedback.summary_feedback.trim()
-        : `Your resume scored ${scoreResult.score}% against the requirements for ${jobTitle}.`;
+        : `Your resume scored ${scoreResult.score}% against the benchmark for ${jobTitle}.`;
 
     const clampedScore = Math.max(
       0,
@@ -229,7 +298,7 @@ ${resume.extracted_text}
         resume_id: resume.id,
         job_title: jobTitle,
         company_name: companyName || null,
-        job_description: jobDescription,
+        job_description: generatedJd,
         match_score: clampedScore,
         missing_skills: scoreResult.missing_skills ?? [],
         matched_skills: scoreResult.matched_skills ?? [],

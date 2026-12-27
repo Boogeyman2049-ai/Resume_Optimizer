@@ -29,7 +29,7 @@ export default async function AnalysisDetailPage({
   const { data: analysis } = await supabase
     .from("analyses")
     .select(
-      "id, job_title, company_name, match_score, matched_skills, missing_skills, rewrite_suggestions, summary_feedback, created_at"
+      "id, job_title, company_name, job_description, match_score, matched_skills, missing_skills, rewrite_suggestions, summary_feedback, created_at"
     )
     .eq("id", id)
     .eq("user_id", user.id)
@@ -162,6 +162,24 @@ export default async function AnalysisDetailPage({
         </h2>
         <RewriteCards rewrites={rewrites} />
       </div>
+
+      {/* Collapsible Role Benchmark Used */}
+      {analysis.job_description && (
+        <details className="print:hidden group rounded-2xl border border-[#E7E5E4] bg-[#FFFFFF] p-5">
+          <summary className="cursor-pointer list-none text-sm font-semibold text-[#1C1917] flex items-center justify-between">
+            <span>View Role Requirements Used</span>
+            <span className="font-mono text-xs font-normal text-[#57534E] group-open:hidden">
+              Show
+            </span>
+            <span className="font-mono text-xs font-normal text-[#57534E] hidden group-open:inline">
+              Hide
+            </span>
+          </summary>
+          <p className="mt-3 whitespace-pre-wrap border-t border-[#E7E5E4] pt-3 text-sm leading-relaxed text-[#57534E]">
+            {analysis.job_description}
+          </p>
+        </details>
+      )}
     </div>
   );
 }

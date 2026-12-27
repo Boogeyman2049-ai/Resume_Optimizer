@@ -120,13 +120,18 @@ export function BuildWizard() {
     setShowOtherInput(false);
     setOtherText("");
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15_000);
+
     try {
       const response = await fetch("/api/build/next-question", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ answers: history }),
+        signal: controller.signal,
       });
-      const payload = (await response.json()) as {
+
+      let payload: {
         isComplete?: boolean;
         questionNumber?: number;
         category?: string;
@@ -134,10 +139,19 @@ export function BuildWizard() {
         options?: string[];
         allowOther?: boolean;
         error?: string;
-      };
+      } = {};
+
+      try {
+        payload = (await response.json()) as typeof payload;
+      } catch {
+        payload = {};
+      }
 
       if (!response.ok) {
-        setError(payload.error || "Could not load question.");
+        setError(
+          payload.error ||
+            `Could not load question (HTTP ${response.status}). Please retry.`
+        );
         return;
       }
 
@@ -153,9 +167,14 @@ export function BuildWizard() {
         options: payload.options ?? [],
         allowOther: Boolean(payload.allowOther),
       });
-    } catch {
-      setError("Network error while loading the next question.");
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setError("Taking longer than expected. Click Retry Question to try again.");
+      } else {
+        setError("Network error while loading the next question. Please retry.");
+      }
     } finally {
+      clearTimeout(timeoutId);
       setLoadingNext(false);
     }
   };
@@ -507,7 +526,7 @@ export function BuildWizard() {
       <div className="space-y-2">
         <div className="flex items-center justify-between text-xs font-medium text-[#57534E]">
           <span>
-            Question {answers.length + 1} of ~16–20
+            Question {answers.length + 1} of ~15–18
           </span>
           <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#059669]">
             {currentQ?.category ?? "Assessment"}
@@ -527,10 +546,21 @@ export function BuildWizard() {
       {error && (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{error}</span>
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void fetchNextQuestion(answers)}
+            disabled={loadingNext}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Retry Question
+          </button>
         </div>
       )}
 
