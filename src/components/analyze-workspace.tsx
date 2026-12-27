@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, Loader2, Sparkles } from "lucide-react";
 import {
@@ -29,6 +29,7 @@ export function AnalyzeWorkspace({ initialResumes }: AnalyzeWorkspaceProps) {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [loadingStepIndex, setLoadingStepIndex] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     if (!isAnalyzing) {
@@ -47,6 +48,7 @@ export function AnalyzeWorkspace({ initialResumes }: AnalyzeWorkspaceProps) {
 
   const handleAnalyze = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     setError(null);
 
     if (!selectedResumeId) {
@@ -58,6 +60,7 @@ export function AnalyzeWorkspace({ initialResumes }: AnalyzeWorkspaceProps) {
       return;
     }
 
+    submittingRef.current = true;
     setIsAnalyzing(true);
     try {
       const response = await fetch("/api/analyze", {
@@ -83,6 +86,7 @@ export function AnalyzeWorkspace({ initialResumes }: AnalyzeWorkspaceProps) {
             `Analysis failed (HTTP ${response.status}). Please try again.`
         );
         setIsAnalyzing(false);
+        submittingRef.current = false;
         return;
       }
 
@@ -91,6 +95,7 @@ export function AnalyzeWorkspace({ initialResumes }: AnalyzeWorkspaceProps) {
     } catch {
       setError("Network error while analyzing. Please try again.");
       setIsAnalyzing(false);
+      submittingRef.current = false;
     }
   };
 

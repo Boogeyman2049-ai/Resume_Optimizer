@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,
@@ -130,6 +130,7 @@ export function ResumeGenerator({
   const [error, setError] = useState<string | null>(null);
   const [generated, setGenerated] = useState<GeneratedResumeData | null>(null);
   const [copied, setCopied] = useState(false);
+  const generatingRef = useRef(false);
 
   const isLoading = loadingMode !== null;
 
@@ -147,6 +148,8 @@ export function ResumeGenerator({
   }, [isLoading]);
 
   const generate = async (mode: "improve" | "rebuild") => {
+    if (generatingRef.current) return;
+    generatingRef.current = true;
     setError(null);
     setLoadingMode(mode);
     setLastMode(mode);
@@ -173,6 +176,7 @@ export function ResumeGenerator({
       setError("Network error while generating resume. Please try again.");
     } finally {
       setLoadingMode(null);
+      generatingRef.current = false;
     }
   };
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,
@@ -19,8 +19,7 @@ interface QaEntry {
   category: string;
 }
 
-interface NextQuestionState {
-  questionNumber: number;
+interface BatchQuestion {
   category: string;
   question: string;
   options: string[];
@@ -104,7 +103,7 @@ function builtResumeToText(r: BuiltResume): string {
 
 export function BuildWizard() {
   const [answers, setAnswers] = useState<QaEntry[]>([]);
-  const [currentQ, setCurrentQ] = useState<NextQuestionState | null>(null);
+  const [batchQueue, setBatchQueue] = useState<BatchQuestion[]>([]);
   const [otherText, setOtherText] = useState("");
   const [showOtherInput, setShowOtherInput] = useState(false);
   const [loadingNext, setLoadingNext] = useState(false);
@@ -113,8 +112,13 @@ export function BuildWizard() {
   const [selectedRoleIdx, setSelectedRoleIdx] = useState(0);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const busyRef = useRef(false);
 
-  const fetchNextQuestion = async (history: QaEntry[]) => {
+  const currentQ = batchQueue[0] ?? null;
+
+  const fetchNextBatch = async (history: QaEntry[]) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setLoadingNext(true);
     setError(null);
     setShowOtherInput(false);
@@ -133,11 +137,7 @@ export function BuildWizard() {
 
       let payload: {
         isComplete?: boolean;
-        questionNumber?: number;
-        category?: string;
-        question?: string;
-        options?: string[];
-        allowOther?: boolean;
+        questions?: BatchQuestion[];
         error?: string;
       } = {};
 
@@ -150,36 +150,34 @@ export function BuildWizard() {
       if (!response.ok) {
         setError(
           payload.error ||
-            `Could not load question (HTTP ${response.status}). Please retry.`
+            `Could not load questions (HTTP ${response.status}). Please retry.`
         );
         return;
       }
 
-      if (payload.isComplete) {
+      if (payload.isComplete || !payload.questions?.length) {
+        busyRef.current = false;
         await generateFinalResume(history);
         return;
       }
 
-      setCurrentQ({
-        questionNumber: payload.questionNumber ?? history.length + 1,
-        category: payload.category ?? "Profile",
-        question: payload.question ?? "",
-        options: payload.options ?? [],
-        allowOther: Boolean(payload.allowOther),
-      });
+      setBatchQueue(payload.questions);
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
         setError("Taking longer than expected. Click Retry Question to try again.");
       } else {
-        setError("Network error while loading the next question. Please retry.");
+        setError("Network error while loading questions. Please retry.");
       }
     } finally {
       clearTimeout(timeoutId);
       setLoadingNext(false);
+      busyRef.current = false;
     }
   };
 
   const generateFinalResume = async (finalAnswers: QaEntry[]) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setGenerating(true);
     setError(null);
     try {
@@ -199,16 +197,17 @@ export function BuildWizard() {
       setError("Network error while generating your resume.");
     } finally {
       setGenerating(false);
+      busyRef.current = false;
     }
   };
 
   useEffect(() => {
-    void fetchNextQuestion([]);
+    void fetchNextBatch([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleSelectOption = (optionText: string) => {
-    if (!currentQ || loadingNext || generating) return;
+    if (!currentQ || loadingNext || generating || busyRef.current) return;
     const updated: QaEntry[] = [
       ...answers,
       {
@@ -218,22 +217,45 @@ export function BuildWizard() {
       },
     ];
     setAnswers(updated);
-    void fetchNextQuestion(updated);
+    setShowOtherInput(false);
+    setOtherText("");
+
+    const remaining = batchQueue.slice(1);
+    if (remaining.length > 0) {
+      // Instant transition — no API call!
+      setBatchQueue(remaining);
+    } else if (updated.length >= 16) {
+      setBatchQueue([]);
+      void generateFinalResume(updated);
+    } else {
+      setBatchQueue([]);
+      void fetchNextBatch(updated);
+    }
   };
 
   const handleBack = () => {
     if (answers.length === 0 || loadingNext || generating) return;
+    const last = answers[answers.length - 1];
     const trimmed = answers.slice(0, -1);
     setAnswers(trimmed);
-    void fetchNextQuestion(trimmed);
+    setBatchQueue((prev) => [
+      {
+        category: last.category,
+        question: last.question,
+        options: [],
+        allowOther: true,
+      },
+      ...prev,
+    ]);
+    void fetchNextBatch(trimmed);
   };
 
   const handleRetake = () => {
     setResult(null);
     setAnswers([]);
-    setCurrentQ(null);
+    setBatchQueue([]);
     setError(null);
-    void fetchNextQuestion([]);
+    void fetchNextBatch([]);
   };
 
   const handleCopy = async () => {
@@ -554,7 +576,7 @@ export function BuildWizard() {
           </div>
           <button
             type="button"
-            onClick={() => void fetchNextQuestion(answers)}
+            onClick={() => void fetchNextBatch(answers)}
             disabled={loadingNext}
             className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
           >
@@ -580,7 +602,7 @@ export function BuildWizard() {
             </motion.div>
           ) : (
             <motion.div
-              key={currentQ.questionNumber}
+              key={`${answers.length}-${currentQ.question.slice(0, 12)}`}
               initial={{ opacity: 0, x: 14 }}
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: -14 }}
