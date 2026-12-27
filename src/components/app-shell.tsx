@@ -22,7 +22,7 @@ interface AppShellProps {
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/analyze", label: "New Scan", icon: Sparkles },
-  { href: "/build", label: "Build from Scratch", icon: Wand2 },
+  { href: "/build", label: "Role Finder", icon: Wand2 },
   { href: "/history", label: "History", icon: History },
 ];
 

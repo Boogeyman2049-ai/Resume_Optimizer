@@ -1,4 +1,6 @@
+import { Suspense } from "react";
 import Link from "next/link";
+import { connection } from "next/server";
 import { Sparkles } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import {
@@ -6,7 +8,8 @@ import {
   type HistorySummaryItem,
 } from "@/components/history-list";
 
-export default async function HistoryPage() {
+async function HistoryContent() {
+  await connection();
   const supabase = await createClient();
   const {
     data: { user },
@@ -22,6 +25,10 @@ export default async function HistoryPage() {
     items = (data as HistorySummaryItem[] | null) ?? [];
   }
 
+  return <HistoryList items={items} />;
+}
+
+export default function HistoryPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -47,7 +54,13 @@ export default async function HistoryPage() {
         </Link>
       </div>
 
-      <HistoryList items={items} />
+      <Suspense
+        fallback={
+          <div className="h-40 animate-pulse rounded-2xl border border-[#E7E5E4] bg-[#FFFFFF]" />
+        }
+      >
+        <HistoryContent />
+      </Suspense>
     </div>
   );
 }

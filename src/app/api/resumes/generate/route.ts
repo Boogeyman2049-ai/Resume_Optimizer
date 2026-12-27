@@ -1,73 +1,13 @@
 import { NextResponse } from "next/server";
-import { GoogleGenAI, Type } from "@google/genai";
+import { Type } from "@google/genai";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { extractJdRubric, scoreResumeAgainstRubric } from "@/lib/scoring";
+import { GeminiBusyError, generateWithFallback } from "@/lib/gemini";
 
 const requestSchema = z.object({
   analysisId: z.string().uuid("Invalid analysis ID."),
   mode: z.enum(["improve", "rebuild"]),
 });
-
-const generatedResumeSchema = z.object({
-  full_name: z.string(),
-  contact_line: z.string(),
-  summary: z.string(),
-  skills: z.array(
-    z.object({
-      category: z.string(),
-      items: z.array(z.string()),
-    })
-  ),
-  experience: z.array(
-    z.object({
-      role: z.string(),
-      company: z.string(),
-      duration: z.string(),
-      bullets: z.array(z.string()),
-    })
-  ),
-  projects: z.array(
-    z.object({
-      name: z.string(),
-      tech: z.string(),
-      bullets: z.array(z.string()),
-    })
-  ),
-  education: z.array(
-    z.object({
-      degree: z.string(),
-      institution: z.string(),
-      duration: z.string(),
-      details: z.string().optional(),
-    })
-  ),
-  certifications: z.array(z.string()).optional(),
-  changes_made: z.array(z.string()),
-  estimated_new_score: z.number().min(0).max(100),
-});
-
-type GeneratedResume = z.infer<typeof generatedResumeSchema>;
-
-function flattenResumeText(r: GeneratedResume): string {
-  const parts: string[] = [
-    r.full_name,
-    r.contact_line,
-    r.summary,
-    ...r.skills.map((s) => `${s.category}: ${s.items.join(", ")}`),
-    ...r.experience.map(
-      (e) => `${e.role} ${e.company} ${e.duration}\n${e.bullets.join("\n")}`
-    ),
-    ...r.projects.map(
-      (p) => `${p.name} ${p.tech}\n${p.bullets.join("\n")}`
-    ),
-    ...r.education.map(
-      (e) => `${e.degree} ${e.institution} ${e.duration} ${e.details ?? ""}`
-    ),
-    ...(r.certifications ?? []),
-  ];
-  return parts.join("\n");
-}
 
 const resumeResponseSchema = {
   type: Type.OBJECT,
@@ -145,7 +85,6 @@ const resumeResponseSchema = {
   },
   required: [
     "full_name",
-    "contact_line",
     "summary",
     "skills",
     "experience",
@@ -156,12 +95,42 @@ const resumeResponseSchema = {
   ],
 };
 
+interface RawGeneratedResume {
+  full_name?: string;
+  contact_line?: string;
+  summary?: string;
+  skills?: Array<{ category?: string; items?: string[] }>;
+  experience?: Array<{
+    role?: string;
+    company?: string;
+    duration?: string;
+    bullets?: string[];
+  }>;
+  projects?: Array<{ name?: string; tech?: string; bullets?: string[] }>;
+  education?: Array<{
+    degree?: string;
+    institution?: string;
+    duration?: string;
+    details?: string;
+  }>;
+  certifications?: string[];
+  changes_made?: string[];
+  estimated_new_score?: number;
+}
+
 export async function POST(request: Request) {
+  let step = "init";
   try {
+    step = "auth";
     const supabase = await createClient();
     const {
       data: { user },
+      error: authError,
     } = await supabase.auth.getUser();
+
+    if (authError) {
+      console.error("[/api/resumes/generate]", step, authError);
+    }
 
     if (!user) {
       return NextResponse.json(
@@ -170,6 +139,7 @@ export async function POST(request: Request) {
       );
     }
 
+    step = "validate_body";
     const body: unknown = await request.json();
     const parsedRequest = requestSchema.safeParse(body);
     if (!parsedRequest.success) {
@@ -181,6 +151,7 @@ export async function POST(request: Request) {
 
     const { analysisId, mode } = parsedRequest.data;
 
+    step = "analysis_lookup";
     const { data: analysis, error: analysisError } = await supabase
       .from("analyses")
       .select(
@@ -190,7 +161,15 @@ export async function POST(request: Request) {
       .eq("user_id", user.id)
       .maybeSingle();
 
-    if (analysisError || !analysis) {
+    if (analysisError) {
+      console.error("[/api/resumes/generate]", step, analysisError);
+      return NextResponse.json(
+        { error: `Failed to load analysis: ${analysisError.message}` },
+        { status: 500 }
+      );
+    }
+
+    if (!analysis) {
       return NextResponse.json(
         { error: "Analysis not found." },
         { status: 404 }
@@ -201,12 +180,13 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error:
-            "The original resume linked to this analysis is unavailable.",
+            "The original resume file for this scan was deleted. Please run a new scan on /analyze to generate an optimized resume.",
         },
         { status: 400 }
       );
     }
 
+    step = "resume_lookup";
     const { data: resume, error: resumeError } = await supabase
       .from("resumes")
       .select("id, extracted_text")
@@ -214,29 +194,23 @@ export async function POST(request: Request) {
       .eq("user_id", user.id)
       .maybeSingle();
 
-    if (resumeError || !resume) {
+    if (resumeError) {
+      console.error("[/api/resumes/generate]", step, resumeError);
       return NextResponse.json(
-        { error: "Linked resume was not found." },
-        { status: 404 }
-      );
-    }
-
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      return NextResponse.json(
-        { error: "GEMINI_API_KEY is not configured on the server." },
+        { error: `Failed to load linked resume: ${resumeError.message}` },
         { status: 500 }
       );
     }
 
-    const ai = new GoogleGenAI({ apiKey });
-
-    // Extract the locked JD rubric deterministically
-    const rubric = await extractJdRubric(
-      ai,
-      analysis.job_title,
-      analysis.job_description
-    );
+    if (!resume) {
+      return NextResponse.json(
+        {
+          error:
+            "The original resume file for this scan was deleted. Please run a new scan on /analyze to generate an optimized resume.",
+        },
+        { status: 400 }
+      );
+    }
 
     const matchedList = Array.isArray(analysis.matched_skills)
       ? (analysis.matched_skills as string[])
@@ -248,7 +222,7 @@ export async function POST(request: Request) {
     const modeInstructions =
       mode === "rebuild"
         ? `MODE: REBUILD (ATS-Optimized Fresh Resume)
-- Completely restructure the resume into a clean, modern, ATS-friendly layout tailored specifically for the target job description.
+- Completely restructure the resume into a clean, modern, ATS-friendly layout tailored specifically for the target role.
 - Craft a sharp 2-3 line Professional Summary highlighting the candidate's most relevant real strengths.
 - Reorder sections, skills, experience bullets, and projects so the most relevant evidence appears first.
 - Explicitly address every supportable missing keyword/skill using truthful phrasing.`
@@ -256,35 +230,38 @@ export async function POST(request: Request) {
 - Keep the candidate's existing resume structure and section flow.
 - Sharpen bullet points using strong action verbs, fix phrasing/clarity, and weave in relevant missing keywords where genuinely supported by the candidate's background.`;
 
-    const basePrompt = `You are an expert ATS resume writer and career coach.
+    const prompt = `You are an expert ATS resume writer and career coach.
 
 ${modeInstructions}
 
-LOCKED JD RUBRIC TO ADDRESS:
-- Must-have skills: ${rubric.must_have_skills.join(", ") || "None"}
-- Nice-to-have skills: ${rubric.nice_to_have_skills.join(", ") || "None"}
-- Core responsibilities: ${rubric.core_responsibilities.join("; ") || "None"}
-- Role keywords: ${rubric.role_keywords.join(", ") || "None"}
-- Currently matched skills: ${matchedList.join(", ") || "None"}
-- Currently missing skills to weave in ONLY if truthfully supported: ${missingList.join(", ") || "None"}
+TARGET ROLE: ${analysis.job_title}${analysis.company_name ? ` at ${analysis.company_name}` : ""}
+CURRENT MATCH SCORE: ${analysis.match_score}%
+MATCHED SKILLS: ${matchedList.join(", ") || "None"}
+MISSING SKILLS TO ADDRESS (ONLY IF TRUTHFULLY SUPPORTED): ${missingList.join(", ") || "None"}
 
-STRICT HONESTY GUARDRAIL (NON-NEGOTIABLE):
+ROLE BENCHMARK / JOB DESCRIPTION:
+"""
+${analysis.job_description || ""}
+"""
+
+STRICT HONESTY GUARDRAIL:
 - NEVER invent fake companies, job titles, degrees, dates, certifications, or fake numerical metrics.
 - Only use facts present in the candidate's original resume.
 - If a bullet would benefit from a metric the candidate did NOT provide, insert a clear placeholder like "[add metric, e.g., % or count]".
 - Extract full_name and contact_line from the original resume.
 - Provide 3 to 5 concise notes in changes_made explaining what was improved.
-
-TARGET ROLE: ${analysis.job_title}${analysis.company_name ? ` at ${analysis.company_name}` : ""}
+- Provide a realistic estimated_new_score (0-100 integer).
 
 ORIGINAL RESUME TEXT:
 """
 ${resume.extracted_text}
 """`;
 
-    const initialRes = await ai.models.generateContent({
-      model: "gemini-3.6-flash",
-      contents: basePrompt,
+    step = "gemini_call";
+    const { data: raw } = await generateWithFallback<RawGeneratedResume>({
+      chain: "default",
+      timeoutMs: 40_000,
+      contents: prompt,
       config: {
         temperature: 0.2,
         responseMimeType: "application/json",
@@ -292,82 +269,71 @@ ${resume.extracted_text}
       },
     });
 
-    let currentResume = generatedResumeSchema.parse(
-      JSON.parse(initialRes.text || "{}")
-    );
+    step = "normalize_response";
+    const normalized = {
+      full_name:
+        typeof raw.full_name === "string" && raw.full_name.trim()
+          ? raw.full_name.trim()
+          : "Candidate Name",
+      contact_line: typeof raw.contact_line === "string" ? raw.contact_line : "",
+      summary: typeof raw.summary === "string" ? raw.summary : "",
+      skills: Array.isArray(raw.skills)
+        ? raw.skills.map((s) => ({
+            category: String(s.category || "Skills"),
+            items: Array.isArray(s.items)
+              ? s.items.filter((i): i is string => typeof i === "string")
+              : [],
+          }))
+        : [],
+      experience: Array.isArray(raw.experience)
+        ? raw.experience.map((e) => ({
+            role: String(e.role || ""),
+            company: String(e.company || ""),
+            duration: String(e.duration || ""),
+            bullets: Array.isArray(e.bullets)
+              ? e.bullets.filter((b): b is string => typeof b === "string")
+              : [],
+          }))
+        : [],
+      projects: Array.isArray(raw.projects)
+        ? raw.projects.map((p) => ({
+            name: String(p.name || ""),
+            tech: String(p.tech || ""),
+            bullets: Array.isArray(p.bullets)
+              ? p.bullets.filter((b): b is string => typeof b === "string")
+              : [],
+          }))
+        : [],
+      education: Array.isArray(raw.education)
+        ? raw.education.map((ed) => ({
+            degree: String(ed.degree || ""),
+            institution: String(ed.institution || ""),
+            duration: String(ed.duration || ""),
+            details: typeof ed.details === "string" ? ed.details : undefined,
+          }))
+        : [],
+      certifications: Array.isArray(raw.certifications)
+        ? raw.certifications.filter((c): c is string => typeof c === "string")
+        : [],
+      changes_made: Array.isArray(raw.changes_made)
+        ? raw.changes_made.filter((c): c is string => typeof c === "string")
+        : [],
+      estimated_new_score: Math.max(
+        0,
+        Math.min(100, Math.round(Number(raw.estimated_new_score) || 85))
+      ),
+    };
 
-    // Auto-verification & targeted refinement loop (up to 2 passes if score < 95)
-    let verified = await scoreResumeAgainstRubric(
-      ai,
-      flattenResumeText(currentResume),
-      analysis.job_title,
-      rubric
-    );
-
-    for (let pass = 0; pass < 2 && verified.score < 95; pass++) {
-      const refinePrompt = `Refine this ATS resume JSON to better satisfy the remaining unmet rubric items below.
-Current verified score: ${verified.score}/100 (target: 95+).
-Remaining missing keywords: ${verified.missing_skills.join(", ") || "None"}
-Remaining unmet requirements: ${verified.unmet_requirements.join("; ") || "None"}
-
-RULES:
-- Improve phrasing, action verbs, summary tailoring, and truthful keyword coverage where genuinely supported by the original resume.
-- NEVER invent fake companies, degrees, dates, or fake numbers (use [add metric] placeholders).
-
-ORIGINAL RESUME REFERENCE:
-"""
-${resume.extracted_text}
-"""
-
-CURRENT GENERATED RESUME JSON:
-${JSON.stringify(currentResume)}`;
-
-      const refinedRes = await ai.models.generateContent({
-        model: "gemini-3.6-flash",
-        contents: refinePrompt,
-        config: {
-          temperature: 0.1,
-          responseMimeType: "application/json",
-          responseSchema: resumeResponseSchema,
-        },
-      });
-
-      try {
-        const candidate = generatedResumeSchema.parse(
-          JSON.parse(refinedRes.text || "{}")
-        );
-        const candidateScore = await scoreResumeAgainstRubric(
-          ai,
-          flattenResumeText(candidate),
-          analysis.job_title,
-          rubric
-        );
-
-        if (candidateScore.score >= verified.score) {
-          currentResume = candidate;
-          verified = candidateScore;
-        }
-      } catch {
-        break;
-      }
-    }
-
-    return NextResponse.json(
-      {
-        resume: {
-          ...currentResume,
-          estimated_new_score: verified.score,
-          verified_score: verified.score,
-          remaining_gaps: verified.unmet_requirements,
-        },
-      },
-      { status: 200 }
-    );
+    return NextResponse.json({ resume: normalized }, { status: 200 });
   } catch (err) {
-    console.error("Generate resume API error:", err);
-    return NextResponse.json(
-      { error: "An unexpected error occurred while generating your resume." },
-      { status: 500 }
-    );
+    console.error("[/api/resumes/generate]", step, err);
+    if (err instanceof GeminiBusyError) {
+      return NextResponse.json({ error: err.message }, { status: 429 });
+    }
+    const msg =
+      err instanceof Error
+        ? err.message
+        : "An unexpected error occurred while generating your resume.";
+    return NextResponse.json({ error: msg }, { status: 500 });
   }
 }

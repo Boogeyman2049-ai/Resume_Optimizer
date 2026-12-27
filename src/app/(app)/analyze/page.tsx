@@ -1,8 +1,16 @@
+import { Suspense } from "react";
+import { connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { AnalyzeWorkspace } from "@/components/analyze-workspace";
 import type { ResumeRecord } from "@/components/resume-uploader";
 
-export default async function AnalyzePage() {
+async function AnalyzeContent({
+  searchParams,
+}: {
+  searchParams: Promise<{ role?: string }>;
+}) {
+  await connection();
+  const { role } = await searchParams;
   const supabase = await createClient();
   const {
     data: { user },
@@ -20,6 +28,19 @@ export default async function AnalyzePage() {
   }
 
   return (
+    <AnalyzeWorkspace
+      initialResumes={resumes}
+      initialRole={typeof role === "string" ? role : ""}
+    />
+  );
+}
+
+export default function AnalyzePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ role?: string }>;
+}) {
+  return (
     <div className="space-y-6">
       <div>
         <p className="font-mono text-xs font-semibold uppercase tracking-wider text-[#059669]">
@@ -29,12 +50,18 @@ export default async function AnalyzePage() {
           New Resume Scan
         </h1>
         <p className="mt-1.5 text-sm text-[#57534E]">
-          Select your resume, paste a target job description, and get an honest
-          match score with actionable bullet rewrites.
+          Select your resume, enter a target role, and get an honest match score
+          with actionable bullet rewrites.
         </p>
       </div>
 
-      <AnalyzeWorkspace initialResumes={resumes} />
+      <Suspense
+        fallback={
+          <div className="h-56 animate-pulse rounded-2xl border border-[#E7E5E4] bg-[#FFFFFF]" />
+        }
+      >
+        <AnalyzeContent searchParams={searchParams} />
+      </Suspense>
     </div>
   );
 }

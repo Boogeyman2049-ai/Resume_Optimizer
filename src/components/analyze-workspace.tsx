@@ -17,14 +17,18 @@ const LOADING_STEPS = [
 
 interface AnalyzeWorkspaceProps {
   initialResumes: ResumeRecord[];
+  initialRole?: string;
 }
 
-export function AnalyzeWorkspace({ initialResumes }: AnalyzeWorkspaceProps) {
+export function AnalyzeWorkspace({
+  initialResumes,
+  initialRole = "",
+}: AnalyzeWorkspaceProps) {
   const router = useRouter();
   const [selectedResumeId, setSelectedResumeId] = useState<string | null>(
     initialResumes[0]?.id ?? null
   );
-  const [jobTitle, setJobTitle] = useState("");
+  const [jobTitle, setJobTitle] = useState(initialRole);
   const [companyName, setCompanyName] = useState("");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [loadingStepIndex, setLoadingStepIndex] = useState(0);

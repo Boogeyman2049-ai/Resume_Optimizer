@@ -161,13 +161,18 @@ export function ResumeGenerator({
         body: JSON.stringify({ analysisId, mode }),
       });
 
-      const payload = (await response.json()) as {
-        resume?: GeneratedResumeData;
-        error?: string;
-      };
+      let payload: { resume?: GeneratedResumeData; error?: string } = {};
+      try {
+        payload = (await response.json()) as typeof payload;
+      } catch {
+        payload = {};
+      }
 
       if (!response.ok || !payload.resume) {
-        setError(payload.error || "Could not generate resume. Please try again.");
+        setError(
+          payload.error ||
+            `Could not generate resume (HTTP ${response.status}). Please try again.`
+        );
         return;
       }
 

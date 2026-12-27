@@ -1,5 +1,7 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { connection } from "next/server";
 import { ArrowLeft, CheckCircle2, XCircle } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { MatchScoreGauge } from "@/components/match-score-gauge";
@@ -10,11 +12,12 @@ import {
   type RewriteSuggestionItem,
 } from "@/components/rewrite-cards";
 
-export default async function AnalysisDetailPage({
+async function AnalysisDetailContent({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
+  await connection();
   const { id } = await params;
   const supabase = await createClient();
 
@@ -181,5 +184,21 @@ export default async function AnalysisDetailPage({
         </details>
       )}
     </div>
+  );
+}
+
+export default function AnalysisDetailPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  return (
+    <Suspense
+      fallback={
+        <div className="h-64 animate-pulse rounded-2xl border border-[#E7E5E4] bg-[#FFFFFF]" />
+      }
+    >
+      <AnalysisDetailContent params={params} />
+    </Suspense>
   );
 }

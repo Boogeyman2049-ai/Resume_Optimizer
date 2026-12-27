@@ -1,4 +1,6 @@
+import { Suspense } from "react";
 import Link from "next/link";
+import { connection } from "next/server";
 import { ArrowRight, History, Sparkles } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 
@@ -16,7 +18,8 @@ function formatDate(iso: string): string {
   });
 }
 
-export default async function DashboardPage() {
+async function DashboardStats() {
+  await connection();
   const supabase = await createClient();
   const {
     data: { user },
@@ -51,29 +54,6 @@ export default async function DashboardPage() {
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <p className="font-mono text-xs font-semibold uppercase tracking-wider text-[#059669]">
-            Overview
-          </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#1C1917] sm:text-3xl">
-            Your Resume Workspace
-          </h1>
-          <p className="mt-1.5 text-sm text-[#57534E]">
-            Upload a resume, match it against a job description, and track your
-            improvements over time.
-          </p>
-        </div>
-
-        <Link
-          href="/analyze"
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#059669] px-5 py-2.5 text-sm font-semibold text-white transition-transform hover:opacity-95 active:scale-[0.98]"
-        >
-          <Sparkles className="h-4 w-4" />
-          New Resume Scan
-        </Link>
-      </div>
-
       {/* Real stats */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div className="rounded-2xl border border-[#E7E5E4] bg-[#FFFFFF] p-5">
@@ -167,6 +147,43 @@ export default async function DashboardPage() {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+export default function DashboardPage() {
+  return (
+    <div className="space-y-8">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="font-mono text-xs font-semibold uppercase tracking-wider text-[#059669]">
+            Overview
+          </p>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#1C1917] sm:text-3xl">
+            Your Resume Workspace
+          </h1>
+          <p className="mt-1.5 text-sm text-[#57534E]">
+            Upload a resume, match it against a role, and track your
+            improvements over time.
+          </p>
+        </div>
+
+        <Link
+          href="/analyze"
+          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#059669] px-5 py-2.5 text-sm font-semibold text-white transition-transform hover:opacity-95 active:scale-[0.98]"
+        >
+          <Sparkles className="h-4 w-4" />
+          New Resume Scan
+        </Link>
+      </div>
+
+      <Suspense
+        fallback={
+          <div className="h-48 animate-pulse rounded-2xl border border-[#E7E5E4] bg-[#FFFFFF]" />
+        }
+      >
+        <DashboardStats />
+      </Suspense>
     </div>
   );
 }
