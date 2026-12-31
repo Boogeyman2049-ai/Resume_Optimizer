@@ -7,6 +7,12 @@ import { createClient } from "@/lib/supabase/server";
 import { MatchScoreGauge } from "@/components/match-score-gauge";
 import { AnalysisActions } from "@/components/analysis-actions";
 import { ResumeGenerator } from "@/components/resume-generator";
+import { AtsReportCard } from "@/components/ats-report-card";
+import {
+  inspectDocxAts,
+  inspectPdfAts,
+  type AtsReport,
+} from "@/lib/ats-check";
 import {
   RewriteCards,
   type RewriteSuggestionItem,
@@ -32,7 +38,7 @@ async function AnalysisDetailContent({
   const { data: analysis } = await supabase
     .from("analyses")
     .select(
-      "id, job_title, company_name, job_description, match_score, matched_skills, missing_skills, rewrite_suggestions, summary_feedback, created_at"
+      "id, resume_id, job_title, company_name, job_description, match_score, matched_skills, missing_skills, rewrite_suggestions, summary_feedback, created_at"
     )
     .eq("id", id)
     .eq("user_id", user.id)
@@ -40,6 +46,33 @@ async function AnalysisDetailContent({
 
   if (!analysis) {
     notFound();
+  }
+
+  let atsReport: AtsReport | null = null;
+  if (analysis.resume_id) {
+    const { data: resumeRow } = await supabase
+      .from("resumes")
+      .select("file_name, file_path, extracted_text")
+      .eq("id", analysis.resume_id)
+      .eq("user_id", user.id)
+      .maybeSingle();
+
+    if (resumeRow?.file_path) {
+      const { data: blob } = await supabase.storage
+        .from("resumes")
+        .download(resumeRow.file_path);
+
+      if (blob) {
+        const lowerName = (resumeRow.file_name || "").toLowerCase();
+        if (lowerName.endsWith(".pdf")) {
+          const ab = await blob.arrayBuffer();
+          atsReport = await inspectPdfAts(ab, resumeRow.extracted_text || "");
+        } else if (lowerName.endsWith(".docx")) {
+          const buf = Buffer.from(await blob.arrayBuffer());
+          atsReport = await inspectDocxAts(buf, resumeRow.extracted_text || "");
+        }
+      }
+    }
   }
 
   const matchedSkills = Array.isArray(analysis.matched_skills)
@@ -106,6 +139,9 @@ async function AnalysisDetailContent({
         analysisId={analysis.id}
         matchScore={analysis.match_score}
       />
+
+      {/* Real ATS Format & Template Check */}
+      {atsReport && <AtsReportCard report={atsReport} />}
 
       {/* Skills breakdown */}
       <div className="print:hidden grid grid-cols-1 gap-4 md:grid-cols-2">

@@ -203,7 +203,7 @@ export function ResumeGenerator({
   return (
     <div className="space-y-5">
       {/* CTA Card */}
-      {matchScore < 95 ? (
+      {matchScore < 90 ? (
         <div className="print:hidden rounded-2xl border-2 border-[#059669]/40 bg-[#ECFDF5]/60 p-5 sm:p-6">
           <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
             <div className="space-y-1">
@@ -212,7 +212,7 @@ export function ResumeGenerator({
                 Automatic Optimization
               </div>
               <h2 className="text-lg font-bold text-[#1C1917]">
-                Your score is below 95 — let&apos;s optimize your resume
+                Your score is below 90 — let&apos;s optimize your resume
               </h2>
               <p className="max-w-xl text-sm text-[#57534E]">
                 Generate a clean, ATS-friendly version tailored to this job
@@ -257,7 +257,7 @@ export function ResumeGenerator({
         <div className="print:hidden flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E7E5E4] bg-[#FFFFFF] p-4 sm:p-5">
           <div>
             <p className="text-sm font-semibold text-[#1C1917]">
-              Strong score! Want a clean, exportable copy?
+              Passes 90+ threshold! Want a clean, exportable copy?
             </p>
             <p className="text-xs text-[#57534E]">
               Generate a polished ATS-friendly version formatted for PDF print.
@@ -331,7 +331,7 @@ export function ResumeGenerator({
                   Optimized Resume Ready
                 </h3>
                 <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 font-mono text-xs font-semibold text-[#059669]">
-                  Verified Score: {Math.round(generated.verified_score ?? generated.estimated_new_score)}/100
+                  Target 90+ &middot; Est. {Math.round(generated.verified_score ?? generated.estimated_new_score)}/100
                 </span>
               </div>
 

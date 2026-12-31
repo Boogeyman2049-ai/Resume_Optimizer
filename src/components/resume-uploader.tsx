@@ -12,9 +12,8 @@ import {
   CheckCircle2,
   FileText,
   Loader2,
-  Plus,
   Trash2,
-  X,
+  Upload,
 } from "lucide-react";
 
 export interface ResumeRecord {
@@ -48,10 +47,8 @@ export function ResumeUploader({
   const [selectedId, setSelectedId] = useState<string | null>(
     initialResumes[0]?.id ?? null
   );
-  const [pastedText, setPastedText] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
-  const [isSavingText, setIsSavingText] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -67,8 +64,8 @@ export function ResumeUploader({
     setError(null);
 
     const ext = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
-    if (ext !== ".pdf" && ext !== ".docx" && ext !== ".txt") {
-      setError("Only .pdf, .docx, and .txt files are supported.");
+    if (ext !== ".pdf" && ext !== ".docx") {
+      setError("Only PDF (.pdf) and Word (.docx) files are supported.");
       return;
     }
     if (file.size > MAX_FILE_SIZE_BYTES) {
@@ -105,42 +102,6 @@ export function ResumeUploader({
       if (inputRef.current) {
         inputRef.current.value = "";
       }
-    }
-  };
-
-  const handleSaveText = async () => {
-    setError(null);
-    const trimmed = pastedText.trim();
-    if (trimmed.length < 50) {
-      setError("Please paste at least 50 characters of resume text.");
-      return;
-    }
-
-    setIsSavingText(true);
-    try {
-      const response = await fetch("/api/resumes/text", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: trimmed }),
-      });
-
-      const payload = (await response.json()) as {
-        resume?: ResumeRecord;
-        error?: string;
-      };
-
-      if (!response.ok || !payload.resume) {
-        setError(payload.error || "Could not save pasted resume.");
-        return;
-      }
-
-      setResumes((prev) => [payload.resume!, ...prev]);
-      selectResume(payload.resume.id);
-      setPastedText("");
-    } catch {
-      setError("Network error while saving resume text.");
-    } finally {
-      setIsSavingText(false);
     }
   };
 
@@ -203,95 +164,57 @@ export function ResumeUploader({
 
   return (
     <div className="space-y-5">
-      {/* Gemini-style rounded composer card */}
+      {/* Drag-and-drop & browse upload zone */}
       <motion.div
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        animate={{ scale: isDragging ? 1.008 : 1 }}
+        onClick={() => !isUploading && inputRef.current?.click()}
+        animate={{ scale: isDragging ? 1.01 : 1 }}
         transition={{ type: "spring", stiffness: 360, damping: 24 }}
-        className={`rounded-3xl border bg-[#FFFFFF] p-4 shadow-sm transition-shadow focus-within:border-[#059669] focus-within:shadow-[0_0_0_4px_rgba(5,150,105,0.10)] sm:p-5 ${
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if ((e.key === "Enter" || e.key === " ") && !isUploading) {
+            e.preventDefault();
+            inputRef.current?.click();
+          }
+        }}
+        aria-label="Upload PDF or DOCX resume"
+        className={`cursor-pointer rounded-2xl border-2 border-dashed bg-[#FFFFFF] p-8 text-center transition-colors sm:p-10 ${
           isDragging
-            ? "border-[#059669] bg-[#ECFDF5]/40 shadow-[0_0_0_4px_rgba(5,150,105,0.12)]"
-            : "border-[#E7E5E4]"
-        }`}
+            ? "border-[#059669] bg-[#ECFDF5]/60 shadow-[0_0_0_4px_rgba(5,150,105,0.12)]"
+            : "border-[#E7E5E4] hover:border-[#059669]/60"
+        } ${isUploading ? "pointer-events-none opacity-80" : ""}`}
       >
         <input
           ref={inputRef}
           type="file"
-          accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
+          accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
           onChange={handleFileChange}
           className="hidden"
         />
 
-        {/* Attached resume pill chip */}
-        {selectedResume && (
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-[#059669]/25 bg-[#ECFDF5] py-1 pl-2.5 pr-1.5 text-xs font-medium text-[#059669]">
-              <FileText className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate max-w-[190px] sm:max-w-xs">
-                {selectedResume.file_name}
-              </span>
-              <span className="font-mono text-[10px] text-[#059669]/80">
-                {formatBytes(selectedResume.file_size_bytes)}
-              </span>
-              <button
-                type="button"
-                onClick={() => selectResume(null)}
-                aria-label="Detach selected resume"
-                className="flex h-5 w-5 items-center justify-center rounded-full hover:bg-[#059669]/15"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Auto-expanding textarea for plain-text resume */}
-        <textarea
-          rows={4}
-          value={pastedText}
-          onChange={(e) => setPastedText(e.target.value)}
-          placeholder="Paste your plain-text resume here, or click + to attach a .pdf, .docx, or .txt file..."
-          disabled={isUploading || isSavingText}
-          className="w-full resize-y bg-transparent text-sm leading-relaxed text-[#1C1917] placeholder:text-[#57534E]/60 focus:outline-none disabled:opacity-60"
-        />
-
-        {/* Bottom action bar inside composer */}
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#E7E5E4]/80 pt-3">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => !isUploading && inputRef.current?.click()}
-              disabled={isUploading || isSavingText}
-              aria-label="Attach PDF, DOCX, or TXT file"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#E7E5E4] bg-[#FAFAF9] text-[#1C1917] transition-colors hover:border-[#059669] hover:bg-[#ECFDF5] hover:text-[#059669] disabled:opacity-60"
-            >
-              {isUploading ? (
-                <Loader2 className="h-4 w-4 animate-spin text-[#059669]" />
-              ) : (
-                <Plus className="h-4 w-4" />
-              )}
-            </button>
-            <span className="text-xs text-[#57534E]">
-              {isUploading
-                ? "Uploading & extracting text..."
-                : "Attach .pdf, .docx, or .txt (max 5 MB)"}
-            </span>
-          </div>
-
-          {pastedText.trim().length > 0 && (
-            <button
-              type="button"
-              onClick={() => void handleSaveText()}
-              disabled={isSavingText || isUploading}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#059669] px-4 py-1.5 text-xs font-semibold text-white transition-transform hover:opacity-95 active:scale-[0.98] disabled:opacity-60"
-            >
-              {isSavingText && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              Save Pasted Resume
-            </button>
+        <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#ECFDF5] text-[#059669]">
+          {isUploading ? (
+            <Loader2 className="h-6 w-6 animate-spin" />
+          ) : (
+            <Upload className="h-6 w-6" />
           )}
-        </div>
+        </span>
+
+        <h2 className="mt-4 text-base font-semibold text-[#1C1917]">
+          {isUploading
+            ? "Uploading & inspecting ATS formatting..."
+            : isDragging
+              ? "Drop your resume here"
+              : "Drag & drop your resume, or click to browse"}
+        </h2>
+        <p className="mt-1.5 text-sm text-[#57534E]">
+          Only <span className="font-mono">.pdf</span> and{" "}
+          <span className="font-mono">.docx</span> files up to{" "}
+          <span className="font-mono">5 MB</span>
+        </p>
       </motion.div>
 
       {/* Error banner */}

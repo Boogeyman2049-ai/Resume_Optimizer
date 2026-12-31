@@ -244,7 +244,8 @@ ROLE BENCHMARK / JOB DESCRIPTION:
 ${analysis.job_description || ""}
 """
 
-STRICT HONESTY GUARDRAIL:
+STRICT HONESTY GUARDRAIL & 90+ TARGET:
+- Optimize the resume to score 90 or above against the target role rubric (matching key required skills, ATS-friendly single-column structure, clean standard section headings, 10–12pt body font guidance, strong action verbs).
 - NEVER invent fake companies, job titles, degrees, dates, certifications, or fake numerical metrics.
 - Only use facts present in the candidate's original resume.
 - If a bullet would benefit from a metric the candidate did NOT provide, insert a clear placeholder like "[add metric, e.g., % or count]".
@@ -263,7 +264,7 @@ ${resume.extracted_text}
       timeoutMs: 40_000,
       contents: prompt,
       config: {
-        temperature: 0.2,
+        temperature: 0.15,
         responseMimeType: "application/json",
         responseSchema: resumeResponseSchema,
       },
